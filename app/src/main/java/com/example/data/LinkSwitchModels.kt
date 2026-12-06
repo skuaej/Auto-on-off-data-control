@@ -48,6 +48,9 @@ enum class CommandType(val wireValue: String, val label: String) {
     RINGER_SILENT("RINGER_SILENT", "Ringer: Silent"),
     SET_VOLUME("SET_VOLUME", "Set Media Volume"),
     RING_FIND("RING_FIND", "Ring & Locate Phone"),
+    REQUEST_LOCATION("REQUEST_LOCATION", "Check Approximate Location"),
+    OPEN_YOUTUBE("OPEN_YOUTUBE", "Open YouTube"),
+    STOP_YOUTUBE("STOP_YOUTUBE", "Stop YouTube"),
     SYNC_STATUS("SYNC_STATUS", "Refresh Live Status");
 
     companion object {
@@ -88,6 +91,10 @@ data class PairedDevice(
     val batteryLevel: Long = 100L,
     val charging: Boolean = false,
     val networkType: String = NetworkTypeValue.OFFLINE.wireValue,
+    val locationSharingEnabled: Boolean = false,
+    val hasLocation: Boolean = false,
+    val lastLatitude: Double = 0.0,
+    val lastLongitude: Double = 0.0,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -121,7 +128,11 @@ data class DeviceTelemetrySnapshot(
     val mediaVolumePercent: Int,
     val batteryLevel: Int,
     val charging: Boolean,
-    val networkType: NetworkTypeValue
+    val networkType: NetworkTypeValue,
+    val locationSharingEnabled: Boolean,
+    val hasLocation: Boolean,
+    val lastLatitude: Double,
+    val lastLongitude: Double
 )
 
 data class CommandExecutionOutcome(

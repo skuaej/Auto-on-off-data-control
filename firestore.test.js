@@ -35,6 +35,10 @@ function validDevicePayload(userId, overrides = {}) {
     batteryLevel: 84,
     charging: false,
     networkType: "wifi",
+    locationSharingEnabled: false,
+    hasLocation: false,
+    lastLatitude: 0.0,
+    lastLongitude: 0.0,
     createdAt: now,
     updatedAt: now,
     ...overrides,
@@ -180,6 +184,13 @@ test("Rejects shadow fields, @DocumentId id field, invalid enums, future timesta
       .set(validDevicePayload(ALICE_UID, { ringerMode: "LOUD" }))
   );
 
+  // Out-of-range latitude rejected
+  await assertFails(
+    devicesCol
+      .doc("dev_bad_lat")
+      .set(validDevicePayload(ALICE_UID, { lastLatitude: 120.0 }))
+  );
+
   // Tampered future timestamp rejected
   await assertFails(
     devicesCol
@@ -303,6 +314,33 @@ test("Commands enforce target device existence, pending-only create, valid trans
       .set(
         validCommandPayload(ALICE_UID, {
           commandType: "OPEN_AIRPLANE_MODE_SETTINGS",
+        })
+      )
+  );
+  await assertSucceeds(
+    commandsCol
+      .doc("cmd_location_1")
+      .set(
+        validCommandPayload(ALICE_UID, {
+          commandType: "REQUEST_LOCATION",
+        })
+      )
+  );
+  await assertSucceeds(
+    commandsCol
+      .doc("cmd_yt_open_1")
+      .set(
+        validCommandPayload(ALICE_UID, {
+          commandType: "OPEN_YOUTUBE",
+        })
+      )
+  );
+  await assertSucceeds(
+    commandsCol
+      .doc("cmd_yt_stop_1")
+      .set(
+        validCommandPayload(ALICE_UID, {
+          commandType: "STOP_YOUTUBE",
         })
       )
   );

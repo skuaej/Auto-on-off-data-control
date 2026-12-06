@@ -13,11 +13,19 @@ android {
   compileSdk { version = release(36) { minorApiLevel = 1 } }
 
   defaultConfig {
+    val appVersionCode = (project.findProperty("appVersionCode") as? String)?.toIntOrNull() ?: 1
+    val appVersionName = (project.findProperty("appVersionName") as? String)?.takeIf { it.isNotBlank() } ?: "1.0"
+    val isGitHubBuild = (project.findProperty("isGitHubBuild") as? String)?.toBooleanStrictOrNull() ?: false
+
     applicationId = "com.aistudio.linkswitch.krmvxq"
     minSdk = 24
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0"
+    versionCode = appVersionCode
+    versionName = appVersionName
+
+    buildConfigField("boolean", "IS_GITHUB_BUILD", isGitHubBuild.toString())
+    buildConfigField("String", "GITHUB_RELEASES_API", "\"https://api.github.com/repos/skuaej/Auto-on-off-data-control/releases/latest\"")
+    buildConfigField("String", "GITHUB_RELEASES_PAGE", "\"https://github.com/skuaej/Auto-on-off-data-control/releases/latest\"")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

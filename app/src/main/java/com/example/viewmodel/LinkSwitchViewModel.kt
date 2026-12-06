@@ -57,6 +57,12 @@ class LinkSwitchViewModel(
     private val _hasHotspotPermission = MutableStateFlow(deviceControlManager.hasHotspotPermission())
     val hasHotspotPermission: StateFlow<Boolean> = _hasHotspotPermission.asStateFlow()
 
+    private val _hasLocationPermission = MutableStateFlow(deviceControlManager.hasLocationPermission())
+    val hasLocationPermission: StateFlow<Boolean> = _hasLocationPermission.asStateFlow()
+
+    private val _locationSharingEnabled = MutableStateFlow(deviceControlManager.getLocationSharingEnabled())
+    val locationSharingEnabled: StateFlow<Boolean> = _locationSharingEnabled.asStateFlow()
+
     private val _hasDndAccess = MutableStateFlow(deviceControlManager.hasDoNotDisturbAccess())
     val hasDndAccess: StateFlow<Boolean> = _hasDndAccess.asStateFlow()
 
@@ -132,6 +138,7 @@ class LinkSwitchViewModel(
 
     fun refreshPermissionStates() {
         _hasHotspotPermission.value = deviceControlManager.hasHotspotPermission()
+        _hasLocationPermission.value = deviceControlManager.hasLocationPermission()
         _hasDndAccess.value = deviceControlManager.hasDoNotDisturbAccess()
     }
 
@@ -205,6 +212,33 @@ class LinkSwitchViewModel(
             } else {
                 _snackbarMessages.tryEmit(
                     result.exceptionOrNull()?.localizedMessage ?: "Failed to update listener state"
+                )
+            }
+        }
+    }
+
+    fun toggleLocationSharing(enabled: Boolean) {
+        deviceControlManager.saveLocationSharingEnabled(enabled)
+        _locationSharingEnabled.value = enabled
+        viewModelScope.launch {
+            val snapshot = deviceControlManager.captureTelemetry()
+            _localTelemetry.value = snapshot
+            val result = repository.setLocationSharing(
+                userId = currentUserId,
+                deviceId = localDeviceId,
+                enabled = enabled,
+                hasLocation = snapshot.hasLocation,
+                latitude = snapshot.lastLatitude,
+                longitude = snapshot.lastLongitude
+            )
+            if (result.isSuccess) {
+                _snackbarMessages.tryEmit(
+                    if (enabled) "Opt-in approximate location sharing enabled"
+                    else "Location sharing turned off and cleared"
+                )
+            } else {
+                _snackbarMessages.tryEmit(
+                    result.exceptionOrNull()?.localizedMessage ?: "Failed to update location sharing"
                 )
             }
         }

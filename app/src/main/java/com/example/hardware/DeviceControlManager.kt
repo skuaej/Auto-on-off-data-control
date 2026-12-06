@@ -10,20 +10,28 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
+import android.location.Location
+import android.location.LocationManager
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.RingtoneManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.BatteryManager
 import android.os.Build
+import android.os.CancellationSignal
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.provider.Settings
 import android.util.Log
+import android.view.KeyEvent
 import androidx.core.content.ContextCompat
 import com.example.data.CommandExecutionOutcome
 import com.example.data.CommandStatus
@@ -34,6 +42,7 @@ import com.example.data.RingerModeValue
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.Locale
 import java.util.UUID
 import kotlin.coroutines.resume
 import kotlin.math.roundToInt
@@ -54,6 +63,8 @@ class DeviceControlManager(context: Context) {
         appContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
     private val cameraManager =
         appContext.getSystemService(Context.CAMERA_SERVICE) as? CameraManager
+    private val locationManager =
+        appContext.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
 
     @Volatile
     private var localHotspotReservation: WifiManager.LocalOnlyHotspotReservation? = null
@@ -66,6 +77,9 @@ class DeviceControlManager(context: Context) {
 
     @Volatile
     private var torchCurrentlyOn: Boolean = false
+
+    @Volatile
+    private var cachedLocation: Pair<Double, Double>? = null
 
     private val torchCallback = object : CameraManager.TorchCallback() {
         override fun onTorchModeChanged(cameraId: String, enabled: Boolean) {
@@ -109,6 +123,22 @@ class DeviceControlManager(context: Context) {
 
     fun saveReceiverActive(active: Boolean) {
         prefs.edit().putBoolean(KEY_RECEIVER_ACTIVE, active).apply()
+    }
+
+    fun getLocationSharingEnabled(): Boolean = prefs.getBoolean(KEY_LOCATION_SHARING, false)
+
+    fun saveLocationSharingEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_LOCATION_SHARING, enabled).apply()
+        if (!enabled) {
+            cachedLocation = null
+        }
+    }
+
+    fun hasLocationPermission(): Boolean {
+        return ContextCompat.checkSelfPermission(
+            appContext,
+            Manifest.permission.ACCESS_COARSE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
     }
 
     fun buildHardwareModelName(): String {
@@ -157,6 +187,23 @@ class DeviceControlManager(context: Context) {
         val (batteryLevel, charging) = readBatteryInfo()
         val ringerMode = readRingerMode()
         val mediaVolume = readMediaVolumePercent()
+        val locationSharing = getLocationSharingEnabled()
+        val (hasLoc, lat, lng) = if (locationSharing && hasLocationPermission()) {
+            val cached = cachedLocation
+            if (cached != null) {
+                Triple(true, cached.first, cached.second)
+            } else {
+                val lastKnown = readLastKnownCoarseLocation()
+                if (lastKnown != null) {
+                    cachedLocation = lastKnown.latitude to lastKnown.longitude
+                    Triple(true, lastKnown.latitude, lastKnown.longitude)
+                } else {
+                    Triple(false, 0.0, 0.0)
+                }
+            }
+        } else {
+            Triple(false, 0.0, 0.0)
+        }
 
         return DeviceTelemetrySnapshot(
             wifiEnabled = wifiOn,
@@ -170,7 +217,11 @@ class DeviceControlManager(context: Context) {
             mediaVolumePercent = mediaVolume,
             batteryLevel = batteryLevel,
             charging = charging,
-            networkType = networkType
+            networkType = networkType,
+            locationSharingEnabled = locationSharing,
+            hasLocation = hasLoc,
+            lastLatitude = lat,
+            lastLongitude = lng
         )
     }
 
@@ -192,6 +243,9 @@ class DeviceControlManager(context: Context) {
             CommandType.RINGER_SILENT -> setRingerMode(RingerModeValue.SILENT)
             CommandType.SET_VOLUME -> setMediaVolumePercent(payloadValue)
             CommandType.RING_FIND -> triggerRingAndVibrate()
+            CommandType.REQUEST_LOCATION -> requestApproximateLocation()
+            CommandType.OPEN_YOUTUBE -> openYouTubeApp()
+            CommandType.STOP_YOUTUBE -> stopYouTubePlayback()
             CommandType.SYNC_STATUS -> CommandExecutionOutcome(
                 status = CommandStatus.EXECUTED,
                 message = "Live telemetry refreshed."
@@ -261,7 +315,7 @@ class DeviceControlManager(context: Context) {
                                 clearHotspotState()
                                 val detail = when (reason) {
                                     ERROR_NO_CHANNEL -> "No Wi-Fi channel available (check Wi-Fi/hotspot hardware)."
-                                    ERROR_INCOMPATIBLE_MODE -> "Incompatible mode — turn off existing hotspot first."
+                                    ERROR_INCOMPATIBLE_MODE -> buildIncompatibleHotspotMessage()
                                     ERROR_TETHERING_DISALLOWED -> "Hotspot is disallowed by device policy."
                                     else -> "Local hotspot failed to start (code $reason)."
                                 }
@@ -333,6 +387,18 @@ class DeviceControlManager(context: Context) {
         localHotspotReservation = null
         currentHotspotSsid = ""
         currentHotspotPassphrase = ""
+    }
+
+    private fun buildIncompatibleHotspotMessage(): String {
+        if (readAirplaneModeOn()) {
+            return "Turn off Airplane Mode on this phone before starting Local Hotspot."
+        }
+        val locationDisabled = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+            locationManager?.isLocationEnabled == false
+        if (locationDisabled) {
+            return "Turn on device Location (GPS) in Quick Settings to start Local Hotspot."
+        }
+        return "Blocked by Android (Incompatible mode) — turn off Personal Hotspot or Wi-Fi Direct and keep LinkSwitch open on screen."
     }
 
     @Suppress("DEPRECATION")
@@ -576,6 +642,129 @@ class DeviceControlManager(context: Context) {
         }
     }
 
+    @SuppressLint("MissingPermission")
+    private suspend fun requestApproximateLocation(): CommandExecutionOutcome {
+        if (!getLocationSharingEnabled()) {
+            return CommandExecutionOutcome(
+                status = CommandStatus.NEEDS_PERMISSION,
+                message = "Enable Share Approximate Location in the This Phone tab first."
+            )
+        }
+        if (!hasLocationPermission()) {
+            return CommandExecutionOutcome(
+                status = CommandStatus.NEEDS_PERMISSION,
+                message = "Grant Approximate Location permission in the This Phone tab first."
+            )
+        }
+        val lm = locationManager ?: return CommandExecutionOutcome(
+            status = CommandStatus.FAILED,
+            message = "Location service is unavailable on this device."
+        )
+
+        var resolved: Location? = null
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val provider = chooseCoarseProvider(lm)
+            if (provider != null) {
+                resolved = withTimeoutOrNull(6_000L) {
+                    suspendCancellableCoroutine { cont ->
+                        val cancelSignal = CancellationSignal()
+                        cont.invokeOnCancellation { cancelSignal.cancel() }
+                        try {
+                            lm.getCurrentLocation(
+                                provider,
+                                cancelSignal,
+                                ContextCompat.getMainExecutor(appContext)
+                            ) { loc ->
+                                if (cont.isActive) {
+                                    cont.resume(loc)
+                                }
+                            }
+                        } catch (se: SecurityException) {
+                            Log.w(TAG, "Location permission error: ${se.message}")
+                            if (cont.isActive) cont.resume(null)
+                        } catch (e: Exception) {
+                            Log.w(TAG, "Current location lookup failed: ${e.message}")
+                            if (cont.isActive) cont.resume(null)
+                        }
+                    }
+                }
+            }
+        }
+
+        if (resolved == null) {
+            resolved = readLastKnownCoarseLocation()
+        }
+
+        val validLoc = resolved?.takeIf { isValidCoordinate(it.latitude, it.longitude) }
+        return if (validLoc != null) {
+            cachedLocation = validLoc.latitude to validLoc.longitude
+            val formatted = String.format(
+                Locale.US,
+                "%.4f, %.4f",
+                validLoc.latitude,
+                validLoc.longitude
+            )
+            CommandExecutionOutcome(
+                status = CommandStatus.EXECUTED,
+                message = "Approximate location updated ($formatted)."
+            )
+        } else {
+            CommandExecutionOutcome(
+                status = CommandStatus.FAILED,
+                message = "Location unavailable — ensure device Location is turned on."
+            )
+        }
+    }
+
+    private fun chooseCoarseProvider(lm: LocationManager): String? {
+        val candidates = buildList {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                add(LocationManager.FUSED_PROVIDER)
+            }
+            add(LocationManager.NETWORK_PROVIDER)
+            add(LocationManager.PASSIVE_PROVIDER)
+        }
+        return candidates.firstOrNull { provider ->
+            try {
+                lm.allProviders.contains(provider) && lm.isProviderEnabled(provider)
+            } catch (_: Exception) {
+                false
+            }
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun readLastKnownCoarseLocation(): Location? {
+        if (!hasLocationPermission()) return null
+        val lm = locationManager ?: return null
+        val candidates = buildList {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                add(LocationManager.FUSED_PROVIDER)
+            }
+            add(LocationManager.NETWORK_PROVIDER)
+            add(LocationManager.PASSIVE_PROVIDER)
+        }
+        var best: Location? = null
+        for (provider in candidates) {
+            val loc = try {
+                if (lm.allProviders.contains(provider)) lm.getLastKnownLocation(provider) else null
+            } catch (_: Exception) {
+                null
+            }
+            if (loc != null && isValidCoordinate(loc.latitude, loc.longitude)) {
+                if (best == null || loc.time > best.time) {
+                    best = loc
+                }
+            }
+        }
+        return best
+    }
+
+    private fun isValidCoordinate(lat: Double, lng: Double): Boolean {
+        return lat.isFinite() && lng.isFinite() &&
+            lat in -90.0..90.0 && lng in -180.0..180.0
+    }
+
     private fun launchSettingsIntent(intent: Intent): Boolean {
         return try {
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -662,6 +851,89 @@ class DeviceControlManager(context: Context) {
         return ((current.toFloat() / max.toFloat()) * 100f).roundToInt().coerceIn(0, 100)
     }
 
+    private fun openYouTubeApp(): CommandExecutionOutcome {
+        val launchIntent = try {
+            appContext.packageManager.getLaunchIntentForPackage(YOUTUBE_PACKAGE)
+        } catch (_: Exception) {
+            null
+        }
+        if (launchIntent != null && launchSettingsIntent(launchIntent)) {
+            return CommandExecutionOutcome(
+                status = CommandStatus.EXECUTED,
+                message = "Opened YouTube app."
+            )
+        }
+
+        val webIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com"))
+        return if (launchSettingsIntent(webIntent)) {
+            CommandExecutionOutcome(
+                status = CommandStatus.EXECUTED,
+                message = "Opened YouTube in browser."
+            )
+        } else {
+            CommandExecutionOutcome(
+                status = CommandStatus.FAILED,
+                message = "Unable to open YouTube on this device."
+            )
+        }
+    }
+
+    private suspend fun stopYouTubePlayback(): CommandExecutionOutcome {
+        val am = audioManager
+        if (am != null) {
+            try {
+                val now = SystemClock.uptimeMillis()
+                am.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PAUSE, 0))
+                am.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PAUSE, 0))
+                am.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_STOP, 0))
+                am.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_STOP, 0))
+            } catch (e: Exception) {
+                Log.w(TAG, "Media pause key dispatch failed: ${e.message}")
+            }
+
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    val attrs = AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                    val focusReq = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                        .setAudioAttributes(attrs)
+                        .setOnAudioFocusChangeListener { }
+                        .build()
+                    am.requestAudioFocus(focusReq)
+                    delay(500L)
+                    am.abandonAudioFocusRequest(focusReq)
+                } else {
+                    @Suppress("DEPRECATION")
+                    val listener = AudioManager.OnAudioFocusChangeListener { }
+                    @Suppress("DEPRECATION")
+                    am.requestAudioFocus(
+                        listener,
+                        AudioManager.STREAM_MUSIC,
+                        AudioManager.AUDIOFOCUS_GAIN
+                    )
+                    delay(500L)
+                    @Suppress("DEPRECATION")
+                    am.abandonAudioFocus(listener)
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Audio focus pause failed: ${e.message}")
+            }
+        }
+
+        // Best-effort return to Home screen when Android allows activity launch
+        val homeIntent = Intent(Intent.ACTION_MAIN).apply {
+            addCategory(Intent.CATEGORY_HOME)
+        }
+        launchSettingsIntent(homeIntent)
+
+        return CommandExecutionOutcome(
+            status = CommandStatus.EXECUTED,
+            message = "Paused YouTube playback and requested Home screen."
+        )
+    }
+
     fun release() {
         try {
             cameraManager?.unregisterTorchCallback(torchCallback)
@@ -682,5 +954,7 @@ class DeviceControlManager(context: Context) {
         const val KEY_DEVICE_ID = "device_id"
         const val KEY_DEVICE_NAME = "device_name"
         const val KEY_RECEIVER_ACTIVE = "receiver_active"
+        const val KEY_LOCATION_SHARING = "location_sharing_enabled"
+        const val YOUTUBE_PACKAGE = "com.google.android.youtube"
     }
 }

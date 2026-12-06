@@ -3,6 +3,8 @@ package com.example.ui.screens
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.text.format.DateUtils
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
@@ -36,14 +38,19 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.FlashlightOff
 import androidx.compose.material.icons.rounded.FlashlightOn
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.PhonelinkRing
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Router
 import androidx.compose.material.icons.rounded.SignalCellular4Bar
 import androidx.compose.material.icons.rounded.SignalCellularOff
+import androidx.compose.material.icons.rounded.SmartDisplay
 import androidx.compose.material.icons.rounded.Smartphone
+import androidx.compose.material.icons.rounded.StopCircle
 import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material.icons.rounded.WifiOff
@@ -87,6 +94,7 @@ import com.example.data.PairedDevice
 import com.example.data.RingerModeValue
 import com.example.data.UiState
 import com.google.firebase.Timestamp
+import java.util.Locale
 import kotlin.math.roundToInt
 
 @Composable
@@ -460,6 +468,41 @@ fun RemoteControlScreen(
                                 CommandType.SET_VOLUME,
                                 volumeSliderValue.roundToInt().coerceIn(0, 100)
                             )
+                        }
+                    )
+                }
+
+                // 10. Opt-In Approximate Location Card
+                item {
+                    LocationControlCard(
+                        device = targetDevice,
+                        enabled = !isSendingCommand,
+                        onRefreshLocation = {
+                            onSendCommand(targetDevice, CommandType.REQUEST_LOCATION, 0)
+                        },
+                        onOpenMaps = { lat, lng, label ->
+                            val geoUri = Uri.parse(
+                                "geo:$lat,$lng?q=$lat,$lng(${Uri.encode(label)})"
+                            )
+                            val mapIntent = Intent(Intent.ACTION_VIEW, geoUri)
+                            try {
+                                context.startActivity(mapIntent)
+                            } catch (_: Exception) {
+                                onShowMessage("No maps app available to open coordinates.")
+                            }
+                        }
+                    )
+                }
+
+                // 11. YouTube App Launch & Playback Stop Card
+                item {
+                    YouTubeControlCard(
+                        enabled = !isSendingCommand,
+                        onOpenYouTube = {
+                            onSendCommand(targetDevice, CommandType.OPEN_YOUTUBE, 0)
+                        },
+                        onStopYouTube = {
+                            onSendCommand(targetDevice, CommandType.STOP_YOUTUBE, 0)
                         }
                     )
                 }
@@ -1123,6 +1166,258 @@ private fun VolumeControlCard(
                     modifier = Modifier.testTag("apply_volume_button")
                 ) {
                     Text("Set")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LocationControlCard(
+    device: PairedDevice,
+    enabled: Boolean,
+    onRefreshLocation: () -> Unit,
+    onOpenMaps: (Double, Double, String) -> Unit
+) {
+    val sharingOn = device.locationSharingEnabled
+    val hasCoords = sharingOn && device.hasLocation
+    val formattedCoords = if (hasCoords) {
+        String.format(Locale.US, "%.4f, %.4f", device.lastLatitude, device.lastLongitude)
+    } else {
+        null
+    }
+
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(
+            width = if (hasCoords) 1.5.dp else 1.dp,
+            color = if (hasCoords) {
+                MaterialTheme.colorScheme.secondary.copy(alpha = 0.6f)
+            } else {
+                MaterialTheme.colorScheme.outlineVariant
+            }
+        ),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Rounded.LocationOn,
+                        contentDescription = null,
+                        tint = if (sharingOn) {
+                            MaterialTheme.colorScheme.secondary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Approximate Location",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                StatusPill(
+                    text = if (sharingOn) "SHARED" else "OFF",
+                    containerColor = if (sharingOn) {
+                        MaterialTheme.colorScheme.secondaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant
+                    },
+                    contentColor = if (sharingOn) {
+                        MaterialTheme.colorScheme.secondary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                )
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            if (formattedCoords != null) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                        Text(
+                            text = formattedCoords,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.testTag("remote_location_coords")
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "Approximate foreground coordinates (opt-in)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            } else {
+                Text(
+                    text = if (!sharingOn) {
+                        "Location sharing is off on this phone. Turn on Share Approximate Location in its This Phone tab to opt in."
+                    } else {
+                        "Location sharing is enabled, but no coordinates are synced yet. Tap Refresh while LinkSwitch is open on that phone."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                FilledTonalButton(
+                    onClick = onRefreshLocation,
+                    enabled = enabled,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("command_request_location")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.MyLocation,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Refresh")
+                }
+
+                Button(
+                    onClick = {
+                        onOpenMaps(
+                            device.lastLatitude,
+                            device.lastLongitude,
+                            device.deviceName.ifBlank { device.modelName }
+                        )
+                    },
+                    enabled = hasCoords,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.secondary,
+                        contentColor = MaterialTheme.colorScheme.onSecondary
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("open_location_maps_button")
+                ) {
+                    Text("Open Maps")
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun YouTubeControlCard(
+    enabled: Boolean,
+    onOpenYouTube: () -> Unit,
+    onStopYouTube: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Rounded.SmartDisplay,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "YouTube Control",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                StatusPill(
+                    text = "APP",
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Text(
+                text = "Launch YouTube on the paired phone, or stop playback and request the Home screen.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Button(
+                    onClick = onOpenYouTube,
+                    enabled = enabled,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("command_open_youtube")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PlayArrow,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Open YouTube")
+                }
+
+                FilledTonalButton(
+                    onClick = onStopYouTube,
+                    enabled = enabled,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("command_stop_youtube")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.StopCircle,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Stop YouTube")
                 }
             }
         }

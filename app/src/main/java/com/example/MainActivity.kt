@@ -1,5 +1,8 @@
 package com.example
 
+import android.app.Activity
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -35,9 +38,11 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -51,7 +56,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
@@ -62,9 +70,13 @@ import com.example.data.LinkSwitchRepository
 import com.example.hardware.DeviceControlManager
 import com.example.ui.screens.ActivityLogScreen
 import com.example.ui.screens.AuthScreen
+import com.example.ui.screens.ForceUpdateScreen
+import com.example.ui.screens.OptionalUpdateDialog
 import com.example.ui.screens.RemoteControlScreen
 import com.example.ui.screens.ThisPhoneScreen
 import com.example.ui.theme.LinkSwitchTheme
+import com.example.update.AppUpdateChecker
+import com.example.update.UpdateCheckState
 import com.example.viewmodel.LinkSwitchViewModel
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
@@ -111,9 +123,76 @@ private enum class AppDestination(
 
 @Composable
 fun AppNavigation() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val lifecycleOwner = LocalLifecycleOwner.current
     val auth = Firebase.auth
     val currentUser by auth.authStateFlow()
         .collectAsStateWithLifecycle(initialValue = auth.currentUser)
+
+    var updateState by remember { mutableStateOf<UpdateCheckState>(UpdateCheckState.Idle) }
+    var lastCheckMs by remember { mutableLongStateOf(0L) }
+
+    fun runUpdateCheck(manual: Boolean) {
+        val now = System.currentTimeMillis()
+        if (!manual && now - lastCheckMs < 30_000L) return
+        lastCheckMs = now
+        scope.launch {
+            if (manual) {
+                updateState = UpdateCheckState.Checking
+            }
+            val result = AppUpdateChecker.checkLatestRelease()
+            result.onSuccess { info ->
+                updateState = if (info != null) {
+                    UpdateCheckState.UpdateAvailable(info = info, dismissed = false)
+                } else {
+                    UpdateCheckState.UpToDate(
+                        currentVersionName = BuildConfig.VERSION_NAME,
+                        currentVersionCode = BuildConfig.VERSION_CODE
+                    )
+                }
+            }.onFailure { err ->
+                if (manual) {
+                    updateState = UpdateCheckState.Error(
+                        err.localizedMessage ?: "Could not reach GitHub Releases."
+                    )
+                }
+            }
+        }
+    }
+
+    fun openDownloadUrl(url: String) {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+        try {
+            context.startActivity(intent)
+        } catch (_: Exception) {
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        runUpdateCheck(manual = false)
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                runUpdateCheck(manual = false)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val activeUpdate = updateState as? UpdateCheckState.UpdateAvailable
+    if (activeUpdate != null && activeUpdate.info.isBlockingMandatory) {
+        ForceUpdateScreen(
+            info = activeUpdate.info,
+            onDownloadUpdate = ::openDownloadUrl,
+            onRecheck = { runUpdateCheck(manual = true) },
+            onCloseApp = { (context as? Activity)?.finishAffinity() }
+        )
+        return
+    }
 
     val user = currentUser
     if (user == null) {
@@ -122,9 +201,25 @@ fun AppNavigation() {
         key(user.uid) {
             LinkSwitchAuthenticatedShell(
                 currentUserId = user.uid,
-                userEmail = user.email
+                userEmail = user.email,
+                updateState = updateState,
+                onCheckForUpdates = { runUpdateCheck(manual = true) },
+                onDownloadUpdate = ::openDownloadUrl
             )
         }
+    }
+
+    if (activeUpdate != null && !activeUpdate.dismissed && !activeUpdate.info.isBlockingMandatory) {
+        OptionalUpdateDialog(
+            info = activeUpdate.info,
+            onDownloadUpdate = { url ->
+                openDownloadUrl(url)
+                updateState = activeUpdate.copy(dismissed = true)
+            },
+            onDismiss = {
+                updateState = activeUpdate.copy(dismissed = true)
+            }
+        )
     }
 }
 
@@ -132,7 +227,10 @@ fun AppNavigation() {
 @Composable
 private fun LinkSwitchAuthenticatedShell(
     currentUserId: String,
-    userEmail: String?
+    userEmail: String?,
+    updateState: UpdateCheckState,
+    onCheckForUpdates: () -> Unit,
+    onDownloadUpdate: (String) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -160,8 +258,10 @@ private fun LinkSwitchAuthenticatedShell(
     val isSendingCommand by viewModel.isSendingCommand.collectAsStateWithLifecycle()
     val localDeviceName by viewModel.localDeviceName.collectAsStateWithLifecycle()
     val receiverActive by viewModel.receiverActive.collectAsStateWithLifecycle()
+    val locationSharingEnabled by viewModel.locationSharingEnabled.collectAsStateWithLifecycle()
     val localTelemetry by viewModel.localTelemetry.collectAsStateWithLifecycle()
     val hasHotspotPermission by viewModel.hasHotspotPermission.collectAsStateWithLifecycle()
+    val hasLocationPermission by viewModel.hasLocationPermission.collectAsStateWithLifecycle()
     val hasDndAccess by viewModel.hasDndAccess.collectAsStateWithLifecycle()
 
     var currentTabName by rememberSaveable { mutableStateOf(AppDestination.REMOTE.name) }
@@ -291,15 +391,21 @@ private fun LinkSwitchAuthenticatedShell(
                                     localDeviceName = localDeviceName,
                                     localModelName = viewModel.localModelName,
                                     receiverActive = receiverActive,
+                                    locationSharingEnabled = locationSharingEnabled,
                                     telemetry = localTelemetry,
                                     hasHotspotPermission = hasHotspotPermission,
+                                    hasLocationPermission = hasLocationPermission,
                                     hasDndAccess = hasDndAccess,
                                     requiredHotspotPermissions = viewModel.requiredHotspotPermissions(),
+                                    updateState = updateState,
                                     onToggleReceiver = viewModel::toggleReceiverActive,
+                                    onToggleLocationSharing = viewModel::toggleLocationSharing,
                                     onRenameDevice = viewModel::renameLocalDevice,
                                     onSyncNow = { viewModel.syncLocalDeviceTelemetry(showToast = true) },
                                     onRefreshPermissions = viewModel::refreshPermissionStates,
-                                    onOpenDndSettings = viewModel::openDoNotDisturbSettings
+                                    onOpenDndSettings = viewModel::openDoNotDisturbSettings,
+                                    onCheckForUpdates = onCheckForUpdates,
+                                    onDownloadUpdate = onDownloadUpdate
                                 )
                             }
 

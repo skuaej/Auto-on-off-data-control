@@ -8,6 +8,9 @@
     <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
     <uses-permission android:name="android.permission.VIBRATE" />
 
+    <!-- Foreground-only approximate location for opt-in Find My Phone feature -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+
     <!-- Required for Android Local-Only Hotspot (API 33+ uses NEARBY_WIFI_DEVICES without location) -->
     <uses-permission
         android:name="android.permission.NEARBY_WIFI_DEVICES"
@@ -16,6 +19,10 @@
     <uses-permission
         android:name="android.permission.ACCESS_FINE_LOCATION"
         android:maxSdkVersion="32" />
+
+    <queries>
+        <package android:name="com.google.android.youtube" />
+    </queries>
 
     <application
         android:allowBackup="true"

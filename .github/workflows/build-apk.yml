@@ -5,6 +5,11 @@ on:
     branches: [ main, master ]
     tags: [ "v*" ]
   workflow_dispatch:
+    inputs:
+      force_update:
+        description: "Require users to download this update (Force Update)"
+        type: boolean
+        default: true
 
 permissions:
   contents: write
@@ -56,7 +61,11 @@ jobs:
           fi
 
       - name: Build Debug APK
-        run: gradle :app:assembleDebug --no-daemon
+        run: |
+          gradle :app:assembleDebug --no-daemon \
+            -PappVersionCode=${{ github.run_number }} \
+            -PappVersionName=1.0.${{ github.run_number }} \
+            -PisGitHubBuild=true
 
       - name: Rename APK for release
         run: cp app/build/outputs/apk/debug/app-debug.apk LinkSwitch-debug.apk
@@ -69,20 +78,35 @@ jobs:
 
       - name: Prepare release metadata
         id: meta
+        env:
+          INPUT_FORCE_UPDATE: ${{ inputs.force_update }}
+          VAR_FORCE_UPDATE: ${{ vars.FORCE_UPDATE }}
         run: |
           if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
             echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
             echo "title=LinkSwitch ${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
           else
             echo "tag=build-${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
-            echo "title=LinkSwitch Build ${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+            echo "title=LinkSwitch v1.0.${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
           fi
+
+          if [ -n "$INPUT_FORCE_UPDATE" ]; then
+            FORCE_FLAG="$INPUT_FORCE_UPDATE"
+          elif [ -n "$VAR_FORCE_UPDATE" ]; then
+            FORCE_FLAG="$VAR_FORCE_UPDATE"
+          else
+            FORCE_FLAG="true"
+          fi
+          echo "force_update=${FORCE_FLAG}" >> "$GITHUB_OUTPUT"
 
       - name: Publish APK to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
           name: ${{ steps.meta.outputs.title }}
+          body: |
+            VERSION_CODE: ${{ github.run_number }}
+            FORCE_UPDATE: ${{ steps.meta.outputs.force_update }}
           files: LinkSwitch-debug.apk
           generate_release_notes: true
         env:

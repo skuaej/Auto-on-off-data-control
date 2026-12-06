@@ -53,6 +53,9 @@ service cloud.firestore {
         'RINGER_SILENT',
         'SET_VOLUME',
         'RING_FIND',
+        'REQUEST_LOCATION',
+        'OPEN_YOUTUBE',
+        'STOP_YOUTUBE',
         'SYNC_STATUS'
       ];
     }
@@ -74,7 +77,9 @@ service cloud.firestore {
           'wifiEnabled', 'mobileDataEnabled', 'airplaneModeOn', 'localHotspotActive',
           'hotspotSsid', 'hotspotPassphrase', 'flashlightOn',
           'ringerMode', 'mediaVolumePercent', 'batteryLevel',
-          'charging', 'networkType', 'createdAt', 'updatedAt'
+          'charging', 'networkType',
+          'locationSharingEnabled', 'hasLocation', 'lastLatitude', 'lastLongitude',
+          'createdAt', 'updatedAt'
         ]) &&
         data.userId is string && data.userId == userId && data.userId == request.auth.uid &&
         data.deviceName is string && data.deviceName.size() >= 1 && data.deviceName.size() <= 60 &&
@@ -92,6 +97,10 @@ service cloud.firestore {
         data.batteryLevel is int && data.batteryLevel >= 0 && data.batteryLevel <= 100 &&
         data.charging is bool &&
         data.networkType is string && isValidNetworkType(data.networkType) &&
+        (!('locationSharingEnabled' in data) || data.locationSharingEnabled is bool) &&
+        (!('hasLocation' in data) || data.hasLocation is bool) &&
+        (!('lastLatitude' in data) || (data.lastLatitude is number && data.lastLatitude >= -90 && data.lastLatitude <= 90)) &&
+        (!('lastLongitude' in data) || (data.lastLongitude is number && data.lastLongitude >= -180 && data.lastLongitude <= 180)) &&
         data.createdAt is timestamp && data.createdAt <= request.time &&
         data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -138,13 +147,17 @@ service cloud.firestore {
                          incoming().diff(existing()).affectedKeys().hasOnly(['deviceName', 'updatedAt']) ||
                          // Action 2: Toggle receiver active mode
                          incoming().diff(existing()).affectedKeys().hasOnly(['receiverActive', 'updatedAt']) ||
-                         // Action 3: Telemetry & hardware state sync
+                         // Action 3: Toggle opt-in location sharing
+                         incoming().diff(existing()).affectedKeys().hasOnly(['locationSharingEnabled', 'hasLocation', 'lastLatitude', 'lastLongitude', 'updatedAt']) ||
+                         // Action 4: Telemetry & hardware state sync
                          incoming().diff(existing()).affectedKeys().hasOnly([
                            'deviceName', 'modelName', 'receiverActive',
                            'wifiEnabled', 'mobileDataEnabled', 'airplaneModeOn', 'localHotspotActive',
                            'hotspotSsid', 'hotspotPassphrase', 'flashlightOn',
                            'ringerMode', 'mediaVolumePercent', 'batteryLevel',
-                           'charging', 'networkType', 'updatedAt'
+                           'charging', 'networkType',
+                           'locationSharingEnabled', 'hasLocation', 'lastLatitude', 'lastLongitude',
+                           'updatedAt'
                          ])
                        );
 

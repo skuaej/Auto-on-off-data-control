@@ -71,6 +71,22 @@
           "enum": ["wifi", "cellular", "offline"],
           "description": "Active primary network transport."
         },
+        "locationSharingEnabled": {
+          "type": "boolean",
+          "description": "Whether the device user explicitly opted into sharing foreground approximate location."
+        },
+        "hasLocation": {
+          "type": "boolean",
+          "description": "Whether valid approximate location coordinates are present."
+        },
+        "lastLatitude": {
+          "type": "number",
+          "description": "Approximate latitude (-90 to 90) when location sharing is enabled."
+        },
+        "lastLongitude": {
+          "type": "number",
+          "description": "Approximate longitude (-180 to 180) when location sharing is enabled."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -143,6 +159,9 @@
             "RINGER_SILENT",
             "SET_VOLUME",
             "RING_FIND",
+            "REQUEST_LOCATION",
+            "OPEN_YOUTUBE",
+            "STOP_YOUTUBE",
             "SYNC_STATUS"
           ],
           "description": "The remote control action to execute on the target device."

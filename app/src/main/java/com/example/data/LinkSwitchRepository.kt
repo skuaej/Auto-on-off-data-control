@@ -161,6 +161,10 @@ class LinkSwitchRepository(
                     "batteryLevel" to telemetry.batteryLevel.coerceIn(0, 100),
                     "charging" to telemetry.charging,
                     "networkType" to telemetry.networkType.wireValue,
+                    "locationSharingEnabled" to telemetry.locationSharingEnabled,
+                    "hasLocation" to telemetry.hasLocation,
+                    "lastLatitude" to telemetry.lastLatitude.coerceIn(-90.0, 90.0),
+                    "lastLongitude" to telemetry.lastLongitude.coerceIn(-180.0, 180.0),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
                 docRef.update(updateMap).await()
@@ -182,6 +186,10 @@ class LinkSwitchRepository(
                     "batteryLevel" to telemetry.batteryLevel.coerceIn(0, 100),
                     "charging" to telemetry.charging,
                     "networkType" to telemetry.networkType.wireValue,
+                    "locationSharingEnabled" to telemetry.locationSharingEnabled,
+                    "hasLocation" to telemetry.hasLocation,
+                    "lastLatitude" to telemetry.lastLatitude.coerceIn(-90.0, 90.0),
+                    "lastLongitude" to telemetry.lastLongitude.coerceIn(-180.0, 180.0),
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
@@ -230,6 +238,36 @@ class LinkSwitchRepository(
             devicesCollection(uid).document(deviceId).update(
                 mapOf(
                     "receiverActive" to active,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun setLocationSharing(
+        userId: String,
+        deviceId: String,
+        enabled: Boolean,
+        hasLocation: Boolean,
+        latitude: Double,
+        longitude: Double
+    ): Result<Unit> {
+        val docPath = "users/$userId/devices/$deviceId"
+        return try {
+            val uid = requireUserId()
+            check(uid == userId) { "Signed-in user mismatch" }
+            devicesCollection(uid).document(deviceId).update(
+                mapOf(
+                    "locationSharingEnabled" to enabled,
+                    "hasLocation" to if (enabled) hasLocation else false,
+                    "lastLatitude" to if (enabled && hasLocation) latitude.coerceIn(-90.0, 90.0) else 0.0,
+                    "lastLongitude" to if (enabled && hasLocation) longitude.coerceIn(-180.0, 180.0) else 0.0,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()

@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.Manifest
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.RepeatMode
@@ -27,10 +28,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Devices
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.RadioButtonChecked
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material.icons.rounded.WifiTethering
 import androidx.compose.material3.AlertDialog
@@ -64,8 +68,10 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.BuildConfig
 import com.example.R
 import com.example.data.DeviceTelemetrySnapshot
+import com.example.update.UpdateCheckState
 
 @Composable
 fun ThisPhoneScreen(
@@ -73,15 +79,21 @@ fun ThisPhoneScreen(
     localDeviceName: String,
     localModelName: String,
     receiverActive: Boolean,
+    locationSharingEnabled: Boolean,
     telemetry: DeviceTelemetrySnapshot,
     hasHotspotPermission: Boolean,
+    hasLocationPermission: Boolean,
     hasDndAccess: Boolean,
     requiredHotspotPermissions: Array<String>,
+    updateState: UpdateCheckState,
     onToggleReceiver: (Boolean) -> Unit,
+    onToggleLocationSharing: (Boolean) -> Unit,
     onRenameDevice: (String) -> Unit,
     onSyncNow: () -> Unit,
     onRefreshPermissions: () -> Unit,
-    onOpenDndSettings: () -> Unit
+    onOpenDndSettings: () -> Unit,
+    onCheckForUpdates: () -> Unit,
+    onDownloadUpdate: (String) -> Unit
 ) {
     var showRenameDialog by remember { mutableStateOf(false) }
     var draftName by remember(localDeviceName) { mutableStateOf(localDeviceName) }
@@ -101,6 +113,15 @@ fun ThisPhoneScreen(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) {
         onRefreshPermissions()
+    }
+
+    val locationPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        onRefreshPermissions()
+        if (granted) {
+            onToggleLocationSharing(true)
+        }
     }
 
     val pulseTransition = rememberInfiniteTransition(label = "receiver_pulse")
@@ -313,7 +334,91 @@ fun ThisPhoneScreen(
             }
         }
 
-        // 3. Permissions & Capabilities Readiness
+        // 3. Opt-In Approximate Location Sharing Card
+        item {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = if (locationSharingEnabled) {
+                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                } else {
+                    MaterialTheme.colorScheme.surface
+                },
+                border = BorderStroke(
+                    width = if (locationSharingEnabled) 1.5.dp else 1.dp,
+                    color = if (locationSharingEnabled) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.outlineVariant
+                    }
+                ),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (locationSharingEnabled) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant
+                            }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.LocationOn,
+                                contentDescription = "Share approximate location",
+                                tint = if (locationSharingEnabled) {
+                                    MaterialTheme.colorScheme.onPrimary
+                                } else {
+                                    MaterialTheme.colorScheme.primary
+                                },
+                                modifier = Modifier.padding(10.dp).size(20.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column {
+                            Text(
+                                text = "Share Approximate Location",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = if (locationSharingEnabled) {
+                                    "Visible on your paired Remote tab while app is open."
+                                } else {
+                                    "Off by default. Turn on to find this phone from your other device."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.width(8.dp))
+
+                    Switch(
+                        checked = locationSharingEnabled,
+                        onCheckedChange = { wantOn ->
+                            if (wantOn && !hasLocationPermission) {
+                                locationPermLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+                            } else {
+                                onToggleLocationSharing(wantOn)
+                            }
+                        },
+                        modifier = Modifier.testTag("location_sharing_switch")
+                    )
+                }
+            }
+        }
+
+        // 4. Permissions & Capabilities Readiness
         item {
             Text(
                 text = "Permissions & Readiness",
@@ -335,6 +440,18 @@ fun ThisPhoneScreen(
                 )
 
                 PermissionRowCard(
+                    icon = Icons.Rounded.LocationOn,
+                    title = "Approximate Location",
+                    subtitle = "Foreground-only location access for opt-in Find My Phone checks.",
+                    granted = hasLocationPermission,
+                    actionLabel = "Grant",
+                    tag = "grant_location_permission_button",
+                    onAction = {
+                        locationPermLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+                    }
+                )
+
+                PermissionRowCard(
                     icon = Icons.Rounded.NotificationsOff,
                     title = "Do Not Disturb Access",
                     subtitle = "Required by Android to switch this phone to Silent ringer mode remotely.",
@@ -346,7 +463,90 @@ fun ThisPhoneScreen(
             }
         }
 
-        // 4. Pairing Instructions Card
+        // 5. GitHub App Updates Card
+        item {
+            val available = updateState as? UpdateCheckState.UpdateAvailable
+            val statusSubtitle = when (updateState) {
+                is UpdateCheckState.Checking -> "Checking GitHub Releases…"
+                is UpdateCheckState.UpToDate -> "Up to date (v${BuildConfig.VERSION_NAME}, Build ${BuildConfig.VERSION_CODE})"
+                is UpdateCheckState.UpdateAvailable -> "New build ready: ${updateState.info.latestVersionName} (Build ${updateState.info.latestVersionCode})"
+                is UpdateCheckState.Error -> updateState.message
+                UpdateCheckState.Idle -> "Installed: v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})"
+            }
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(
+                    width = if (available != null) 1.5.dp else 1.dp,
+                    color = if (available != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                ),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (available != null) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant
+                            }
+                        ) {
+                            Icon(
+                                imageVector = if (available != null) Icons.Rounded.Download else Icons.Rounded.SystemUpdate,
+                                contentDescription = "App updates",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(10.dp).size(20.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column {
+                            Text(
+                                text = "GitHub App Updates",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = statusSubtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.width(8.dp))
+
+                    if (available != null) {
+                        Button(
+                            onClick = { onDownloadUpdate(available.info.downloadUrl) },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.testTag("download_update_button")
+                        ) {
+                            Text("Download")
+                        }
+                    } else {
+                        FilledTonalButton(
+                            onClick = onCheckForUpdates,
+                            enabled = updateState !is UpdateCheckState.Checking,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.testTag("check_updates_button")
+                        ) {
+                            Text("Check")
+                        }
+                    }
+                }
+            }
+        }
+
+        // 6. Pairing Instructions Card
         item {
             Surface(
                 shape = RoundedCornerShape(20.dp),
