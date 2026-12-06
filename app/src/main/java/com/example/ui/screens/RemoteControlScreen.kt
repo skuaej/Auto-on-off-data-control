@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.AirplanemodeInactive
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.BatteryStd
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.FlashlightOff
 import androidx.compose.material.icons.rounded.FlashlightOn
 import androidx.compose.material.icons.rounded.Info
@@ -55,6 +56,7 @@ import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material.icons.rounded.WifiTethering
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -69,11 +71,13 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -105,10 +109,12 @@ fun RemoteControlScreen(
     isSendingCommand: Boolean,
     onSelectDevice: (String) -> Unit,
     onSendCommand: (PairedDevice, CommandType, Int) -> Unit,
+    onRemoveDevice: (PairedDevice) -> Unit,
     onShowMessage: (String) -> Unit,
     onRetrySync: () -> Unit
 ) {
     val context = LocalContext.current
+    var pendingRemoveDevice by remember { mutableStateOf<PairedDevice?>(null) }
 
     when (devicesState) {
         is UiState.Loading -> {
@@ -258,6 +264,9 @@ fun RemoteControlScreen(
                         isBusy = isSendingCommand,
                         onRefresh = {
                             onSendCommand(targetDevice, CommandType.SYNC_STATUS, 0)
+                        },
+                        onRequestRemove = {
+                            pendingRemoveDevice = targetDevice
                         }
                     )
                 }
@@ -509,6 +518,34 @@ fun RemoteControlScreen(
 
                 item { Spacer(modifier = Modifier.height(12.dp)) }
             }
+
+            pendingRemoveDevice?.let { toRemove ->
+                AlertDialog(
+                    onDismissRequest = { pendingRemoveDevice = null },
+                    title = { Text("Remove Paired Phone?") },
+                    text = {
+                        Text(
+                            "Remove \"${toRemove.deviceName.ifBlank { toRemove.modelName }}\" from your paired list? Useful for clearing old entries after reinstalling the app."
+                        )
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                onRemoveDevice(toRemove)
+                                pendingRemoveDevice = null
+                            },
+                            modifier = Modifier.testTag("confirm_remove_device_button")
+                        ) {
+                            Text("Remove")
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { pendingRemoveDevice = null }) {
+                            Text("Cancel")
+                        }
+                    }
+                )
+            }
         }
     }
 }
@@ -584,7 +621,8 @@ private fun TelemetryHeroCard(
     device: PairedDevice,
     isThisPhone: Boolean,
     isBusy: Boolean,
-    onRefresh: () -> Unit
+    onRefresh: () -> Unit,
+    onRequestRemove: () -> Unit
 ) {
     val netType = NetworkTypeValue.fromWire(device.networkType)
     val ringer = RingerModeValue.fromWire(device.ringerMode)
@@ -635,16 +673,30 @@ private fun TelemetryHeroCard(
                     )
                 }
 
-                IconButton(
-                    onClick = onRefresh,
-                    enabled = !isBusy,
-                    modifier = Modifier.testTag("refresh_target_status_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Refresh,
-                        contentDescription = "Refresh target phone status",
-                        tint = MaterialTheme.colorScheme.primary
-                    )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (!isThisPhone) {
+                        IconButton(
+                            onClick = onRequestRemove,
+                            modifier = Modifier.testTag("remove_paired_device_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteOutline,
+                                contentDescription = "Remove paired device",
+                                tint = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = onRefresh,
+                        enabled = !isBusy,
+                        modifier = Modifier.testTag("refresh_target_status_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = "Refresh target phone status",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
                 }
             }
 

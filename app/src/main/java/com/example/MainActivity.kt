@@ -1,13 +1,19 @@
 package com.example
 
+import android.Manifest
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
@@ -68,6 +74,7 @@ import com.example.auth.authStateFlow
 import com.example.auth.signOut
 import com.example.data.LinkSwitchRepository
 import com.example.hardware.DeviceControlManager
+import com.example.hardware.LinkSwitchListenerService
 import com.example.ui.screens.ActivityLogScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.ForceUpdateScreen
@@ -271,6 +278,30 @@ private fun LinkSwitchAuthenticatedShell(
 
     val snackbarHostState = remember { SnackbarHostState() }
 
+    val notificationPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { _ ->
+        if (receiverActive) {
+            LinkSwitchListenerService.start(context)
+        }
+    }
+
+    LaunchedEffect(receiverActive) {
+        if (receiverActive) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) != PackageManager.PERMISSION_GRANTED
+            ) {
+                notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+            LinkSwitchListenerService.start(context)
+        } else {
+            LinkSwitchListenerService.stop(context)
+        }
+    }
+
     LaunchedEffect(viewModel) {
         viewModel.snackbarMessages.collect { msg ->
             snackbarHostState.showSnackbar(msg)
@@ -379,6 +410,7 @@ private fun LinkSwitchAuthenticatedShell(
                                     isSendingCommand = isSendingCommand,
                                     onSelectDevice = viewModel::selectTargetDevice,
                                     onSendCommand = viewModel::sendRemoteCommand,
+                                    onRemoveDevice = viewModel::removePairedDevice,
                                     onShowMessage = { msg ->
                                         scope.launch { snackbarHostState.showSnackbar(msg) }
                                     },
@@ -418,6 +450,7 @@ private fun LinkSwitchAuthenticatedShell(
                                     commandsState = commandsState,
                                     onClearCompleted = viewModel::clearCompletedCommands,
                                     onSignOut = {
+                                        LinkSwitchListenerService.stop(context)
                                         signOut(
                                             credentialManager = credentialManager,
                                             scope = scope,
