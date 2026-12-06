@@ -1,0 +1,20 @@
+<resources>
+    <string name="app_name">LinkSwitch</string>
+    <string name="tagline">Remote connectivity &amp; settings control for your paired Android phones.</string>
+    <string name="sign_in_with_google">Sign in with Google</string>
+    <string name="sign_in_hint">Sign in with the same Google account on both phones to link them securely.</string>
+    <string name="tab_remote">Remote</string>
+    <string name="tab_this_phone">This Phone</string>
+    <string name="tab_activity">Activity</string>
+    <string name="section_connectivity">Connectivity &amp; Hotspot</string>
+    <string name="section_hardware">Direct Hardware Controls</string>
+    <string name="os_panel_info">Android restricts apps from silently toggling Mobile Data, Internet Hotspot, and Airplane Mode. Sending these opens the 1-tap system panel on the target phone. Note: turning Airplane Mode ON disconnects the phone from cloud sync until turned off on that device.</string>
+    <string name="receiver_active_label">Remote Command Listener</string>
+    <string name="receiver_active_subtitle">Automatically executes incoming commands from your other paired phones while active.</string>
+    <string name="pair_second_phone_title">Link Your Second Phone</string>
+    <string name="pair_second_phone_body">Install LinkSwitch on your second phone and sign in with the same Google account. It will appear automatically in the Remote tab.</string>
+    <string name="sign_out">Sign out</string>
+    <string name="copy_credentials">Copy</string>
+    <string name="sync_now">Sync Now</string>
+    <string name="clear_completed">Clear Done</string>
+</resources>

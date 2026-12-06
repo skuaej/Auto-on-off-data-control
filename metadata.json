@@ -1,0 +1,6 @@
+{
+  "name": "LinkSwitch",
+  "description": "Pair and remotely manage your second phone's connectivity settings, local hotspot, ringer, flashlight, and live status.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

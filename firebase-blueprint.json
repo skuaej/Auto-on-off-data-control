@@ -1,0 +1,199 @@
+{
+  "entities": {
+    "PairedDevice": {
+      "title": "PairedDevice",
+      "description": "A user-owned Android device registered for same-account remote connectivity and settings management.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "deviceName": {
+          "type": "string",
+          "description": "Editable display name for the paired phone (1-60 chars)."
+        },
+        "modelName": {
+          "type": "string",
+          "description": "Hardware model string (1-80 chars)."
+        },
+        "receiverActive": {
+          "type": "boolean",
+          "description": "Whether this device is actively listening for incoming remote commands."
+        },
+        "wifiEnabled": {
+          "type": "boolean",
+          "description": "Current Wi-Fi radio state reported by the device."
+        },
+        "mobileDataEnabled": {
+          "type": "boolean",
+          "description": "Current cellular mobile data setting state reported by the device."
+        },
+        "airplaneModeOn": {
+          "type": "boolean",
+          "description": "Whether Android Airplane Mode is currently enabled on the device."
+        },
+        "localHotspotActive": {
+          "type": "boolean",
+          "description": "Whether the local-only Wi-Fi hotspot reservation is currently active."
+        },
+        "hotspotSsid": {
+          "type": "string",
+          "description": "Active local-only hotspot SSID (empty when inactive)."
+        },
+        "hotspotPassphrase": {
+          "type": "string",
+          "description": "Active local-only hotspot passphrase (empty when inactive)."
+        },
+        "flashlightOn": {
+          "type": "boolean",
+          "description": "Current rear camera torch state."
+        },
+        "ringerMode": {
+          "type": "string",
+          "enum": ["normal", "vibrate", "silent"],
+          "description": "Current Android AudioManager ringer mode."
+        },
+        "mediaVolumePercent": {
+          "type": "integer",
+          "description": "Current media stream volume percentage (0-100)."
+        },
+        "batteryLevel": {
+          "type": "integer",
+          "description": "Current battery percentage (0-100)."
+        },
+        "charging": {
+          "type": "boolean",
+          "description": "Whether the device is currently plugged in or charging."
+        },
+        "networkType": {
+          "type": "string",
+          "enum": ["wifi", "cellular", "offline"],
+          "description": "Active primary network transport."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when device was first registered. Clients submit FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest telemetry heartbeat. Clients submit FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "deviceName",
+        "modelName",
+        "receiverActive",
+        "wifiEnabled",
+        "mobileDataEnabled",
+        "localHotspotActive",
+        "hotspotSsid",
+        "hotspotPassphrase",
+        "flashlightOn",
+        "ringerMode",
+        "mediaVolumePercent",
+        "batteryLevel",
+        "charging",
+        "networkType",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "RemoteCommand": {
+      "title": "RemoteCommand",
+      "description": "A command issued from one paired phone to another device owned by the same signed-in user.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "targetDeviceId": {
+          "type": "string",
+          "description": "Document ID of the target PairedDevice under /users/{userId}/devices."
+        },
+        "targetDeviceName": {
+          "type": "string",
+          "description": "Display name snapshot of the target device."
+        },
+        "senderDeviceId": {
+          "type": "string",
+          "description": "Document ID of the sending device."
+        },
+        "senderDeviceName": {
+          "type": "string",
+          "description": "Display name snapshot of the sending device."
+        },
+        "commandType": {
+          "type": "string",
+          "enum": [
+            "LOCAL_HOTSPOT_ON",
+            "LOCAL_HOTSPOT_OFF",
+            "OPEN_HOTSPOT_SETTINGS",
+            "OPEN_MOBILE_DATA_SETTINGS",
+            "OPEN_WIFI_SETTINGS",
+            "OPEN_AIRPLANE_MODE_SETTINGS",
+            "FLASHLIGHT_ON",
+            "FLASHLIGHT_OFF",
+            "RINGER_NORMAL",
+            "RINGER_VIBRATE",
+            "RINGER_SILENT",
+            "SET_VOLUME",
+            "RING_FIND",
+            "SYNC_STATUS"
+          ],
+          "description": "The remote control action to execute on the target device."
+        },
+        "payloadValue": {
+          "type": "integer",
+          "description": "Optional integer value (0-100), e.g., target volume percentage."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "executed", "needs_permission", "failed"],
+          "description": "Execution lifecycle state of the command."
+        },
+        "resultMessage": {
+          "type": "string",
+          "description": "Human-readable execution result returned by the target device."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when command was dispatched. Clients submit FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when command status was last updated. Clients submit FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "targetDeviceId",
+        "targetDeviceName",
+        "senderDeviceId",
+        "senderDeviceName",
+        "commandType",
+        "payloadValue",
+        "status",
+        "resultMessage",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/devices/{deviceId}": {
+      "schema": { "$ref": "#/entities/PairedDevice" },
+      "description": "Registered Android devices belonging to the authenticated user."
+    },
+    "/users/{userId}/commands/{commandId}": {
+      "schema": { "$ref": "#/entities/RemoteCommand" },
+      "description": "Real-time remote commands dispatched between devices belonging to the authenticated user."
+    }
+  }
+}

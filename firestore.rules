@@ -1,0 +1,183 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL PRIMITIVES ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // --- VALIDATION BLUEPRINTS ---
+    function isValidRingerMode(mode) {
+      return mode in ['normal', 'vibrate', 'silent'];
+    }
+
+    function isValidNetworkType(net) {
+      return net in ['wifi', 'cellular', 'offline'];
+    }
+
+    function isValidCommandType(cmd) {
+      return cmd in [
+        'LOCAL_HOTSPOT_ON',
+        'LOCAL_HOTSPOT_OFF',
+        'OPEN_HOTSPOT_SETTINGS',
+        'OPEN_MOBILE_DATA_SETTINGS',
+        'OPEN_WIFI_SETTINGS',
+        'OPEN_AIRPLANE_MODE_SETTINGS',
+        'FLASHLIGHT_ON',
+        'FLASHLIGHT_OFF',
+        'RINGER_NORMAL',
+        'RINGER_VIBRATE',
+        'RINGER_SILENT',
+        'SET_VOLUME',
+        'RING_FIND',
+        'SYNC_STATUS'
+      ];
+    }
+
+    function isValidCommandStatus(st) {
+      return st in ['pending', 'executed', 'needs_permission', 'failed'];
+    }
+
+    function isValidDevice(data, userId) {
+      return data.keys().hasAll([
+          'userId', 'deviceName', 'modelName', 'receiverActive',
+          'wifiEnabled', 'mobileDataEnabled', 'localHotspotActive',
+          'hotspotSsid', 'hotspotPassphrase', 'flashlightOn',
+          'ringerMode', 'mediaVolumePercent', 'batteryLevel',
+          'charging', 'networkType', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'userId', 'deviceName', 'modelName', 'receiverActive',
+          'wifiEnabled', 'mobileDataEnabled', 'airplaneModeOn', 'localHotspotActive',
+          'hotspotSsid', 'hotspotPassphrase', 'flashlightOn',
+          'ringerMode', 'mediaVolumePercent', 'batteryLevel',
+          'charging', 'networkType', 'createdAt', 'updatedAt'
+        ]) &&
+        data.userId is string && data.userId == userId && data.userId == request.auth.uid &&
+        data.deviceName is string && data.deviceName.size() >= 1 && data.deviceName.size() <= 60 &&
+        data.modelName is string && data.modelName.size() >= 1 && data.modelName.size() <= 80 &&
+        data.receiverActive is bool &&
+        data.wifiEnabled is bool &&
+        data.mobileDataEnabled is bool &&
+        (!('airplaneModeOn' in data) || data.airplaneModeOn is bool) &&
+        data.localHotspotActive is bool &&
+        data.hotspotSsid is string && data.hotspotSsid.size() <= 64 &&
+        data.hotspotPassphrase is string && data.hotspotPassphrase.size() <= 64 &&
+        data.flashlightOn is bool &&
+        data.ringerMode is string && isValidRingerMode(data.ringerMode) &&
+        data.mediaVolumePercent is int && data.mediaVolumePercent >= 0 && data.mediaVolumePercent <= 100 &&
+        data.batteryLevel is int && data.batteryLevel >= 0 && data.batteryLevel <= 100 &&
+        data.charging is bool &&
+        data.networkType is string && isValidNetworkType(data.networkType) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidCommand(data, userId) {
+      return data.keys().hasAll([
+          'userId', 'targetDeviceId', 'targetDeviceName',
+          'senderDeviceId', 'senderDeviceName', 'commandType',
+          'payloadValue', 'status', 'resultMessage', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'userId', 'targetDeviceId', 'targetDeviceName',
+          'senderDeviceId', 'senderDeviceName', 'commandType',
+          'payloadValue', 'status', 'resultMessage', 'createdAt', 'updatedAt'
+        ]) &&
+        data.userId is string && data.userId == userId && data.userId == request.auth.uid &&
+        isValidId(data.targetDeviceId) &&
+        data.targetDeviceName is string && data.targetDeviceName.size() >= 1 && data.targetDeviceName.size() <= 60 &&
+        isValidId(data.senderDeviceId) &&
+        data.senderDeviceName is string && data.senderDeviceName.size() >= 1 && data.senderDeviceName.size() <= 60 &&
+        data.commandType is string && isValidCommandType(data.commandType) &&
+        data.payloadValue is int && data.payloadValue >= 0 && data.payloadValue <= 100 &&
+        data.status is string && isValidCommandStatus(data.status) &&
+        data.resultMessage is string && data.resultMessage.size() <= 240 &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // --- USER-SCOPED PAIRED DEVICES ---
+    match /users/{userId}/devices/{deviceId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(deviceId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(deviceId) &&
+                       isValidDevice(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(deviceId) &&
+                       isValidDevice(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt && (
+                         // Action 1: Rename device
+                         incoming().diff(existing()).affectedKeys().hasOnly(['deviceName', 'updatedAt']) ||
+                         // Action 2: Toggle receiver active mode
+                         incoming().diff(existing()).affectedKeys().hasOnly(['receiverActive', 'updatedAt']) ||
+                         // Action 3: Telemetry & hardware state sync
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'deviceName', 'modelName', 'receiverActive',
+                           'wifiEnabled', 'mobileDataEnabled', 'airplaneModeOn', 'localHotspotActive',
+                           'hotspotSsid', 'hotspotPassphrase', 'flashlightOn',
+                           'ringerMode', 'mediaVolumePercent', 'batteryLevel',
+                           'charging', 'networkType', 'updatedAt'
+                         ])
+                       );
+
+      allow delete: if isOwner(userId) && isValidId(deviceId);
+    }
+
+    // --- USER-SCOPED REMOTE COMMANDS ---
+    match /users/{userId}/commands/{commandId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(commandId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(commandId) &&
+                       isValidCommand(incoming(), userId) &&
+                       incoming().status == 'pending' &&
+                       incoming().resultMessage == '' &&
+                       exists(/databases/$(database)/documents/users/$(userId)/devices/$(incoming().targetDeviceId));
+
+      allow update: if isOwner(userId) &&
+                       isValidId(commandId) &&
+                       isValidCommand(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().targetDeviceId == existing().targetDeviceId &&
+                       incoming().senderDeviceId == existing().senderDeviceId &&
+                       incoming().commandType == existing().commandType &&
+                       incoming().payloadValue == existing().payloadValue &&
+                       // Terminal state locking: only pending commands may transition to final state
+                       existing().status == 'pending' &&
+                       incoming().status in ['executed', 'needs_permission', 'failed'] &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'resultMessage', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(commandId);
+    }
+  }
+}
