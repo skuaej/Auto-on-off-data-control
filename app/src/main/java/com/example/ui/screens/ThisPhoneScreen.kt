@@ -33,6 +33,7 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.RadioButtonChecked
+import androidx.compose.material.icons.rounded.SmartDisplay
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -84,6 +85,7 @@ fun ThisPhoneScreen(
     hasHotspotPermission: Boolean,
     hasLocationPermission: Boolean,
     hasDndAccess: Boolean,
+    hasMediaControlAccess: Boolean,
     requiredHotspotPermissions: Array<String>,
     updateState: UpdateCheckState,
     onToggleReceiver: (Boolean) -> Unit,
@@ -92,6 +94,7 @@ fun ThisPhoneScreen(
     onSyncNow: () -> Unit,
     onRefreshPermissions: () -> Unit,
     onOpenDndSettings: () -> Unit,
+    onOpenMediaControlSettings: () -> Unit,
     onCheckForUpdates: () -> Unit,
     onDownloadUpdate: (String) -> Unit
 ) {
@@ -459,6 +462,16 @@ fun ThisPhoneScreen(
                     actionLabel = "Allow",
                     tag = "grant_dnd_permission_button",
                     onAction = onOpenDndSettings
+                )
+
+                PermissionRowCard(
+                    icon = Icons.Rounded.SmartDisplay,
+                    title = "Media Control Access",
+                    subtitle = "Allows Stop YouTube to pause active video playback even on Android 14-16.",
+                    granted = hasMediaControlAccess,
+                    actionLabel = "Allow",
+                    tag = "grant_media_control_permission_button",
+                    onAction = onOpenMediaControlSettings
                 )
             }
         }

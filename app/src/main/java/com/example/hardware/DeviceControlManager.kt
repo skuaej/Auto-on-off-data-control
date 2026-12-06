@@ -16,6 +16,8 @@ import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.RingtoneManager
+import android.media.session.MediaSessionManager
+import android.media.session.PlaybackState
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
@@ -32,6 +34,7 @@ import android.os.VibratorManager
 import android.provider.Settings
 import android.util.Log
 import android.view.KeyEvent
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.example.data.CommandExecutionOutcome
 import com.example.data.CommandStatus
@@ -65,6 +68,8 @@ class DeviceControlManager(context: Context) {
         appContext.getSystemService(Context.CAMERA_SERVICE) as? CameraManager
     private val locationManager =
         appContext.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+    private val mediaSessionManager =
+        appContext.getSystemService(Context.MEDIA_SESSION_SERVICE) as? MediaSessionManager
 
     @Volatile
     private var localHotspotReservation: WifiManager.LocalOnlyHotspotReservation? = null
@@ -172,6 +177,19 @@ class DeviceControlManager(context: Context) {
 
     fun openDoNotDisturbAccessSettings() {
         launchSettingsIntent(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
+    }
+
+    fun hasMediaControlAccess(): Boolean {
+        return try {
+            NotificationManagerCompat.getEnabledListenerPackages(appContext)
+                .contains(appContext.packageName)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun openMediaControlAccessSettings() {
+        launchSettingsIntent(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
     }
 
     fun captureTelemetry(): DeviceTelemetrySnapshot {
@@ -879,14 +897,44 @@ class DeviceControlManager(context: Context) {
     }
 
     private suspend fun stopYouTubePlayback(): CommandExecutionOutcome {
-        val am = audioManager
-        if (am != null) {
+        var pausedViaSession = false
+        var hadAnyActiveSession = false
+
+        if (hasMediaControlAccess()) {
             try {
-                val now = SystemClock.uptimeMillis()
-                am.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PAUSE, 0))
-                am.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PAUSE, 0))
-                am.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_STOP, 0))
-                am.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_STOP, 0))
+                val listenerComponent = ComponentName(appContext, LinkSwitchMediaControlService::class.java)
+                val controllers = mediaSessionManager?.getActiveSessions(listenerComponent).orEmpty()
+                val ytControllers = controllers.filter { ctrl ->
+                    ctrl.packageName.contains("youtube", ignoreCase = true)
+                }
+                val targets = if (ytControllers.isNotEmpty()) {
+                    ytControllers
+                } else {
+                    controllers.filter { ctrl ->
+                        val state = ctrl.playbackState?.state
+                        state == PlaybackState.STATE_PLAYING || state == PlaybackState.STATE_BUFFERING
+                    }
+                }
+                hadAnyActiveSession = targets.isNotEmpty()
+                targets.forEach { ctrl ->
+                    ctrl.transportControls.pause()
+                    ctrl.transportControls.stop()
+                    pausedViaSession = true
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "MediaSessionManager pause failed: ${e.message}")
+            }
+        }
+
+        var focusGranted = false
+        val am = audioManager
+        if (!pausedViaSession && am != null) {
+            try {
+                val downTime = SystemClock.uptimeMillis()
+                am.dispatchMediaKeyEvent(KeyEvent(downTime, downTime, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PAUSE, 0))
+                delay(40L)
+                val upTime = SystemClock.uptimeMillis()
+                am.dispatchMediaKeyEvent(KeyEvent(downTime, upTime, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PAUSE, 0))
             } catch (e: Exception) {
                 Log.w(TAG, "Media pause key dispatch failed: ${e.message}")
             }
@@ -901,37 +949,57 @@ class DeviceControlManager(context: Context) {
                         .setAudioAttributes(attrs)
                         .setOnAudioFocusChangeListener { }
                         .build()
-                    am.requestAudioFocus(focusReq)
-                    delay(500L)
-                    am.abandonAudioFocusRequest(focusReq)
+                    val res = am.requestAudioFocus(focusReq)
+                    focusGranted = (res == AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
+                    if (focusGranted) {
+                        delay(500L)
+                        am.abandonAudioFocusRequest(focusReq)
+                    }
                 } else {
                     @Suppress("DEPRECATION")
                     val listener = AudioManager.OnAudioFocusChangeListener { }
                     @Suppress("DEPRECATION")
-                    am.requestAudioFocus(
+                    val res = am.requestAudioFocus(
                         listener,
                         AudioManager.STREAM_MUSIC,
                         AudioManager.AUDIOFOCUS_GAIN
                     )
-                    delay(500L)
-                    @Suppress("DEPRECATION")
-                    am.abandonAudioFocus(listener)
+                    focusGranted = (res == AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
+                    if (focusGranted) {
+                        delay(500L)
+                        @Suppress("DEPRECATION")
+                        am.abandonAudioFocus(listener)
+                    }
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "Audio focus pause failed: ${e.message}")
             }
         }
 
-        // Best-effort return to Home screen when Android allows activity launch
+        // Best-effort return to Home screen (only works when Android permits activity launch)
         val homeIntent = Intent(Intent.ACTION_MAIN).apply {
             addCategory(Intent.CATEGORY_HOME)
         }
         launchSettingsIntent(homeIntent)
 
-        return CommandExecutionOutcome(
-            status = CommandStatus.EXECUTED,
-            message = "Paused YouTube playback and requested Home screen."
-        )
+        return when {
+            pausedViaSession -> CommandExecutionOutcome(
+                status = CommandStatus.EXECUTED,
+                message = "Paused YouTube video playback."
+            )
+            hasMediaControlAccess() && !hadAnyActiveSession -> CommandExecutionOutcome(
+                status = CommandStatus.EXECUTED,
+                message = "No active YouTube video was playing."
+            )
+            focusGranted -> CommandExecutionOutcome(
+                status = CommandStatus.EXECUTED,
+                message = "Paused playback via AudioManager."
+            )
+            else -> CommandExecutionOutcome(
+                status = CommandStatus.NEEDS_PERMISSION,
+                message = "Allow Media Control Access in the This Phone tab so Android 15+ allows pausing YouTube from the background."
+            )
+        }
     }
 
     fun release() {

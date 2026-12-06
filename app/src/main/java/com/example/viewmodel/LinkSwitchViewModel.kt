@@ -66,6 +66,9 @@ class LinkSwitchViewModel(
     private val _hasDndAccess = MutableStateFlow(deviceControlManager.hasDoNotDisturbAccess())
     val hasDndAccess: StateFlow<Boolean> = _hasDndAccess.asStateFlow()
 
+    private val _hasMediaControlAccess = MutableStateFlow(deviceControlManager.hasMediaControlAccess())
+    val hasMediaControlAccess: StateFlow<Boolean> = _hasMediaControlAccess.asStateFlow()
+
     private val _snackbarMessages = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val snackbarMessages: SharedFlow<String> = _snackbarMessages.asSharedFlow()
 
@@ -140,6 +143,7 @@ class LinkSwitchViewModel(
         _hasHotspotPermission.value = deviceControlManager.hasHotspotPermission()
         _hasLocationPermission.value = deviceControlManager.hasLocationPermission()
         _hasDndAccess.value = deviceControlManager.hasDoNotDisturbAccess()
+        _hasMediaControlAccess.value = deviceControlManager.hasMediaControlAccess()
     }
 
     fun requiredHotspotPermissions(): Array<String> =
@@ -147,6 +151,10 @@ class LinkSwitchViewModel(
 
     fun openDoNotDisturbSettings() {
         deviceControlManager.openDoNotDisturbAccessSettings()
+    }
+
+    fun openMediaControlSettings() {
+        deviceControlManager.openMediaControlAccessSettings()
     }
 
     fun syncLocalDeviceTelemetry(showToast: Boolean = false) {

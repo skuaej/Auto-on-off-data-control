@@ -263,6 +263,7 @@ private fun LinkSwitchAuthenticatedShell(
     val hasHotspotPermission by viewModel.hasHotspotPermission.collectAsStateWithLifecycle()
     val hasLocationPermission by viewModel.hasLocationPermission.collectAsStateWithLifecycle()
     val hasDndAccess by viewModel.hasDndAccess.collectAsStateWithLifecycle()
+    val hasMediaControlAccess by viewModel.hasMediaControlAccess.collectAsStateWithLifecycle()
 
     var currentTabName by rememberSaveable { mutableStateOf(AppDestination.REMOTE.name) }
     val currentTab = AppDestination.entries.firstOrNull { it.name == currentTabName }
@@ -396,6 +397,7 @@ private fun LinkSwitchAuthenticatedShell(
                                     hasHotspotPermission = hasHotspotPermission,
                                     hasLocationPermission = hasLocationPermission,
                                     hasDndAccess = hasDndAccess,
+                                    hasMediaControlAccess = hasMediaControlAccess,
                                     requiredHotspotPermissions = viewModel.requiredHotspotPermissions(),
                                     updateState = updateState,
                                     onToggleReceiver = viewModel::toggleReceiverActive,
@@ -404,6 +406,7 @@ private fun LinkSwitchAuthenticatedShell(
                                     onSyncNow = { viewModel.syncLocalDeviceTelemetry(showToast = true) },
                                     onRefreshPermissions = viewModel::refreshPermissionStates,
                                     onOpenDndSettings = viewModel::openDoNotDisturbSettings,
+                                    onOpenMediaControlSettings = viewModel::openMediaControlSettings,
                                     onCheckForUpdates = onCheckForUpdates,
                                     onDownloadUpdate = onDownloadUpdate
                                 )
