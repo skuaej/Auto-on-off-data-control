@@ -33,13 +33,23 @@ jobs:
         with:
           gradle-version: "9.3.1"
 
+      - name: Restore cached debug signing keystore
+        uses: actions/cache@v4
+        with:
+          path: debug.keystore
+          key: linkswitch-debug-keystore-v1
+
       - name: Prepare debug signing keystore
         env:
           DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
           if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
+            echo "Using permanent keystore from DEBUG_KEYSTORE_BASE64 secret."
             echo "$DEBUG_KEYSTORE_BASE64" | base64 -d > debug.keystore
-          elif [ ! -f debug.keystore ]; then
+          elif [ -f debug.keystore ]; then
+            echo "Reusing cached GitHub Actions debug.keystore (same SHA-1/SHA-256 as previous build)."
+          else
+            echo "No saved keystore found — generating debug.keystore once and caching it for future pushes."
             keytool -genkey -v -keystore debug.keystore \
               -storepass android -alias androiddebugkey -keypass android \
               -keyalg RSA -keysize 2048 -validity 10000 \
